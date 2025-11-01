@@ -1,0 +1,66 @@
+# Dependencies
+node_modules/
+package-lock.json
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Environment files (sensitive)
+.env
+.env.local
+.env.*.local
+
+# Internal documentation (not for public GitHub)
+MD/
+CLAUDE.md
+
+# Log files (production data - sensitive)
+production-logs/
+test-logs/
+*.log
+*.gz
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Claude Code local settings (may contain API keys)
+.claude/
+.claude.json
+
+# OS generated files
+Thumbs.db
+.DS_Store
+._*
+
+# Test coverage
+coverage/
+*.lcov
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Debug files
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+
+# Local MCP configuration (may contain sensitive paths)
+mcp-config.json
+
+# Scripts that may contain credentials
+report.sh
+test-mcp-server.sh
+
+# Any backup files
+*.backup
+*.bak

@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "log-search": {
+      "command": "node",
+      "args": ["dist/src/main.js"],
+      "env": {
+        "LOG_DIRECTORY": "/absolute/path/to/your/logs"
+      },
+      "metadata": {
+        "name": "Log Search MCP Server",
+        "description": "Search and analyze service logs with natural language queries",
+        "version": "1.0.0",
+        "author": "Your Name",
+        "capabilities": [
+          "search_logs",
+          "get_log_summary",
+          "track_request_journey",
+          "get_hourly_stats"
+        ]
+      }
+    }
+  }
+}
