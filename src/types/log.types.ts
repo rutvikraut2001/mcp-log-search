@@ -5,7 +5,7 @@ export interface RawLogEntry {
   message: string;
   logger_name?: string;
   thread_name?: string;
-  connector?: string;
+  source?: string;
   requestId?: string;
   service?: string;
   level_value?: number;
@@ -19,11 +19,11 @@ export interface ParsedLogEntry {
   message: string;
   logger_name?: string;
   thread_name?: string;
-  connector?: string;
+  source?: string;
   requestId?: string;
   service?: string;
   timestamp: string;
-  phoneNumbers?: string[];
+  identifiers?: string[];
   raw?: string;
   patterns?: string[];
   [key: string]: any;
@@ -33,14 +33,13 @@ export interface LogFilter {
   startDate?: Date;
   endDate?: Date;
   service?: string;
-  phoneNumber?: string;
+  identifier?: string;
   logLevel?: string;
   messagePattern?: string;
   requestId?: string;
-  connector?: string;
+  source?: string;
   level?: string;
-  templateName?: string;
-  templateNamespace?: string;
+  keyword?: string;
 }
 
 export interface SearchParams {
@@ -48,9 +47,9 @@ export interface SearchParams {
   startDate?: string;
   endDate?: string;
   service?: string;
-  phoneNumber?: string;
+  identifier?: string;
   logLevel?: string;
-  connector?: string; // CRM name: clevertap, moengage, leadsquared, webengage
+  source?: string; // Source system name for filtering
   limit?: number;
 }
 
@@ -77,14 +76,15 @@ export interface LogSummary {
   service: string;
   totalLogs: number;
   byLevel: Record<string, number>;
-  byConnector: Record<string, number>;
+  bySource: Record<string, number>;
   errorCount: number;
-  uniquePhoneNumbers: number;
+  uniqueIdentifiers: number;
   topErrors: Array<{ message: string; count: number }>;
   sampleRequests?: ParsedLogEntry[];
 }
 
-export type ServiceType = 'inbound-service' | 'processor-service' | 'callback-service' | 'outbound-service';
+// Generic service type - users can customize based on their microservices
+export type ServiceType = string;
 
 export type LogLevel = 'INFO' | 'ERROR' | 'WARN' | 'DEBUG';
 
@@ -99,6 +99,6 @@ export interface LogStats {
   warnCount: number;
   infoCount: number;
   uniqueRequestIds: number;
-  uniquePhoneNumbers: number;
+  uniqueIdentifiers: number;
   averageEntriesPerHour: number;
 }

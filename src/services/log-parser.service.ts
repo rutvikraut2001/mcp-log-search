@@ -36,23 +36,27 @@ export class LogParserService {
     const patterns: string[] = [];
     const message = entry.message.toLowerCase();
 
-    if (message.includes('payment')) {
+    // Generic patterns that can be customized
+    if (message.includes('payment') || message.includes('transaction')) {
       patterns.push('payment');
     }
-    if (message.includes('transaction') && message.includes('success')) {
-      patterns.push('payment_success');
+    if (message.includes('success')) {
+      patterns.push('success');
     }
-    if (message.includes('transaction') && message.includes('fail')) {
-      patterns.push('payment_failed');
+    if (message.includes('fail') || message.includes('error')) {
+      patterns.push('failure');
     }
-    if (message.includes('refund')) {
-      patterns.push('refund');
+    if (message.includes('timeout')) {
+      patterns.push('timeout');
+    }
+    if (message.includes('auth') || message.includes('login')) {
+      patterns.push('authentication');
     }
 
     return patterns;
   }
 
-  extractPaymentInfo(entry: ParsedLogEntry): {
+  extractTransactionInfo(entry: ParsedLogEntry): {
     transactionId?: string;
     amount?: number;
     currency?: string;
@@ -67,7 +71,7 @@ export class LogParserService {
       ),
       amount: this.extractAmount(message),
       currency:
-        this.extractPattern(message, /currency[:\s]+([A-Z]{3})/i) || 'INR',
+        this.extractPattern(message, /currency[:\s]+([A-Z]{3})/i) || 'USD',
       status: this.extractPattern(message, /status[:\s]+(\w+)/i),
     };
   }
@@ -79,24 +83,15 @@ export class LogParserService {
     if (filter.service && entry.service !== filter.service) {
       return false;
     }
-    if (filter.connector && entry.connector !== filter.connector) {
+    if (filter.source && entry.source !== filter.source) {
       return false;
     }
     if (filter.requestId && entry.requestId !== filter.requestId) {
       return false;
     }
-    if (filter.templateName) {
-      const hasTemplate = entry.message.includes(filter.templateName);
-      if (!hasTemplate) {
-        return false;
-      }
-    }
-
-    if (filter.templateNamespace) {
-      const hasNamespace = entry.message.includes(
-        `namespace=${filter.templateNamespace}`,
-      );
-      if (!hasNamespace) {
+    if (filter.keyword) {
+      const hasKeyword = entry.message.toLowerCase().includes(filter.keyword.toLowerCase());
+      if (!hasKeyword) {
         return false;
       }
     }
@@ -104,33 +99,19 @@ export class LogParserService {
     return true;
   }
 
-  extractTemplateInfo(entry: ParsedLogEntry): {
-    namespace?: string;
-    languageCode?: string;
-    components?: string[];
-  } {
-    const message = entry.message;
-
-    return {
-      namespace: this.extractPattern(message, /namespace=([^,\s}]+)/),
-      languageCode: this.extractPattern(message, /languageCode=([^,\s}]+)/),
-      components: this.extractComponents(message),
-    };
-  }
-
   /**
-   * Extract status from callback log messages
-   * Handles multiple CRM formats:
-   * - CleverTap: status=delivered
-   * - Moengage: \"status\":\"delivered\"
-   * - Others: "status":"delivered"
+   * Extract status from log messages
+   * Handles multiple formats:
+   * - status=value
+   * - "status":"value"
+   * - status: value
    */
   extractStatus(message: string): string | undefined {
-    // Try CleverTap format first: status=value
+    // Try key=value format first: status=value
     let status = this.extractPattern(message, /status=([^,}\s]+)/);
     if (status) return status.trim();
 
-    // Try Moengage escaped JSON format: \"status\":\"value\"
+    // Try escaped JSON format: \"status\":\"value\"
     status = this.extractPattern(message, /\\"status\\":\\"([^\\\"]+)\\"/);
     if (status) return status.trim();
 
@@ -138,16 +119,31 @@ export class LogParserService {
     status = this.extractPattern(message, /"status"\s*:\s*"([^"]+)"/);
     if (status) return status.trim();
 
+    // Try colon-separated format: status: value
+    status = this.extractPattern(message, /status:\s*(\w+)/i);
+    if (status) return status.trim();
+
     return undefined;
   }
 
   /**
-   * Extract WABA number from log messages
-   * Handles format: [wabaNumber: 123456789]
+   * Extract identifier from log messages
+   * Handles format: [identifier: value] or identifier=value
    */
-  extractWabaNumber(message: string): string | undefined {
-    const waba = this.extractPattern(message, /\[wabaNumber:\s*(\d{10,15})\]/);
-    return waba;
+  extractIdentifier(message: string): string | undefined {
+    // Try bracket format: [identifier: 123456789]
+    let id = this.extractPattern(message, /\[(?:identifier|id|userId|accountId):\s*([^\]]+)\]/i);
+    if (id) return id.trim();
+
+    // Try key=value format
+    id = this.extractPattern(message, /(?:identifier|userId|accountId)=([^,}\s]+)/i);
+    if (id) return id.trim();
+
+    // Try JSON format
+    id = this.extractPattern(message, /"(?:identifier|userId|accountId)"\s*:\s*"?([^",}]+)"?/i);
+    if (id) return id.trim();
+
+    return undefined;
   }
 
   private extractComponents(message: string): string[] {
@@ -171,7 +167,7 @@ export class LogParserService {
   }
 
   private extractAmount(text: string): number | undefined {
-    const match = text.match(/(?:amount|price|total)[:\s]+₹?(\d+(?:\.\d{2})?)/i);
+    const match = text.match(/(?:amount|price|total)[:\s]+[$€£]?(\d+(?:\.\d{2})?)/i);
     return match ? parseFloat(match[1]) : undefined;
   }
 }

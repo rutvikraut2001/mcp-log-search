@@ -3,7 +3,10 @@
 # Monitor Download Progress
 # Run this in a separate terminal while the download script is running
 
-LOCAL_LOG_DIR="./production-logs"
+LOCAL_LOG_DIR="${1:-./production-logs}"
+
+# Services - customize based on your microservices
+SERVICES=("api-gateway" "auth-service" "user-service" "notification-service")
 
 echo "=== Download Monitor ==="
 echo "Monitoring: $LOCAL_LOG_DIR"
@@ -18,7 +21,7 @@ while true; do
 
     # Count files per service
     echo "Files downloaded:"
-    for service in callback-service inbound-service outbound-service processor-service; do
+    for service in "${SERVICES[@]}"; do
         if [[ -d "$LOCAL_LOG_DIR/$service" ]]; then
             COUNT=$(find "$LOCAL_LOG_DIR/$service" -name "*.gz" 2>/dev/null | wc -l)
             SIZE=$(du -sh "$LOCAL_LOG_DIR/$service" 2>/dev/null | cut -f1)

@@ -1,5 +1,6 @@
 
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { LogReaderService } from './log-reader.service';
 import { LogParserService } from './log-parser.service';
 import { CacheService } from './cache.service';
@@ -13,11 +14,32 @@ import {
 
 @Injectable()
 export class LogSearchService {
+  // Default services - users can customize based on their microservices architecture
+  private readonly defaultServices: string[] = [
+    'api-gateway',
+    'auth-service',
+    'user-service',
+    'notification-service',
+  ];
+
   constructor(
     private readonly logReaderService: LogReaderService,
     private readonly logParserService: LogParserService,
     private readonly cacheService: CacheService,
+    private readonly configService: ConfigService,
   ) {}
+
+  /**
+   * Get the list of services to search across
+   * Can be configured via SERVICES environment variable (comma-separated)
+   */
+  private getServices(): string[] {
+    const configuredServices = this.configService.get<string>('SERVICES');
+    if (configuredServices) {
+      return configuredServices.split(',').map(s => s.trim());
+    }
+    return this.defaultServices;
+  }
 
   async trackRequestJourney(
     requestId: string,
@@ -38,12 +60,7 @@ export class LogSearchService {
       : new Date(Date.now() - 24 * 60 * 60 * 1000);
     const endDate = new Date();
 
-    const services: ServiceType[] = [
-      'inbound-service',
-      'processor-service',
-      'callback-service',
-      'outbound-service',
-    ];
+    const services = this.getServices();
     const journey: any[] = [];
 
     for (const service of services) {
@@ -59,7 +76,7 @@ export class LogSearchService {
           event: this.extractEventType(log.message),
           details: {
             level: log.level,
-            connector: log.connector,
+            source: log.source,
             message: log.message.substring(0, 200),
           },
         });
@@ -81,7 +98,7 @@ export class LogSearchService {
     const status =
       lastEvent?.event.includes('error') || lastEvent?.event.includes('fail')
         ? 'failed'
-        : lastEvent?.service === 'outbound-service'
+        : journey.length > 0
         ? 'completed'
         : 'in_progress';
 
@@ -95,14 +112,15 @@ export class LogSearchService {
 
   private extractEventType(message: string): string {
     const lower = message.toLowerCase();
-    if (lower.includes('incoming request received')) return 'request_received';
-    if (lower.includes('sent message to kafka')) return 'queued_to_kafka';
+    if (lower.includes('request received') || lower.includes('incoming')) return 'request_received';
+    if (lower.includes('queued') || lower.includes('kafka') || lower.includes('queue')) return 'queued';
     if (lower.includes('processing')) return 'processing';
-    if (lower.includes('callback')) return 'callback';
-    if (lower.includes('sent')) return 'sent';
+    if (lower.includes('completed') || lower.includes('success')) return 'completed';
+    if (lower.includes('sent') || lower.includes('delivered')) return 'sent';
     if (lower.includes('error')) return 'error';
     if (lower.includes('fail')) return 'failed';
-    return 'unknown';
+    if (lower.includes('response')) return 'response';
+    return 'event';
   }
 
   async getHourlyStats(
@@ -162,7 +180,7 @@ export class LogSearchService {
           data.errors++;
         }
 
-        if (entry.message.includes('incoming request received')) {
+        if (entry.message.includes('request received') || entry.message.includes('incoming')) {
           data.requests++;
         }
 
@@ -238,7 +256,7 @@ export class LogSearchService {
     console.error(`[DEBUG] Service detection: params.service="${params.service}", inferred="${queryInfo.service}", final="${service}"`);
 
     if (!service) {
-      throw new Error('Could not determine service type from query. Please specify the service explicitly (inbound-service, processor-service, callback-service, outbound-service) or include service context in your query (e.g., "errors in processor", "delivered in callback")');
+      throw new Error('Could not determine service type from query. Please specify the service explicitly or include service context in your query (e.g., "errors in api-gateway", "auth-service logs")');
     }
 
     // Get log files in range
@@ -248,19 +266,19 @@ export class LogSearchService {
       service,
     );
 
-    // Extract phone number from query if not provided
-    const phoneNumber = params.phoneNumber || this.extractPhoneNumber(params.query);
+    // Extract identifier from query if not provided
+    const identifier = params.identifier || this.extractIdentifier(params.query);
 
-    // Extract template name from query
-    const templateName = this.extractTemplateName(params.query);
+    // Extract keyword from query
+    const keyword = this.extractKeyword(params.query);
 
     // Build filter from params
     const filter = {
       logLevel: params.logLevel || queryInfo.logLevel,
-      phoneNumber: phoneNumber,
-      connector: params.connector,
+      identifier: identifier,
+      source: params.source,
       messagePattern: this.extractSearchPattern(params.query),
-      templateName: templateName,
+      keyword: keyword,
     };
 
     // Debug logging
@@ -299,33 +317,29 @@ export class LogSearchService {
           continue;
         }
 
-        // Connector/CRM filter - case insensitive
-        if (filter.connector) {
-          const entryConnector = (entry.connector || '').toLowerCase();
-          const filterConnector = filter.connector.toLowerCase();
-          if (entryConnector !== filterConnector) {
+        // Source filter - case insensitive
+        if (filter.source) {
+          const entrySource = (entry.source || '').toLowerCase();
+          const filterSource = filter.source.toLowerCase();
+          if (entrySource !== filterSource) {
             continue;
           }
         }
 
-        // Phone number search - case insensitive
-        if (filter.phoneNumber) {
+        // Identifier search - case insensitive
+        if (filter.identifier) {
           const messageLower = entry.message.toLowerCase();
-          const phoneNumberLower = filter.phoneNumber.toLowerCase();
-          if (!messageLower.includes(phoneNumberLower)) {
+          const identifierLower = filter.identifier.toLowerCase();
+          if (!messageLower.includes(identifierLower)) {
             continue;
           }
         }
 
-        // Template name filter - search for template namespace in message
-        if (filter.templateName) {
+        // Keyword filter - search for keyword in message
+        if (filter.keyword) {
           const messageLower = entry.message.toLowerCase();
-          const templateNameLower = filter.templateName.toLowerCase();
-          // Check for template name in various formats:
-          // - "namespace=view_cart_whatsapp_2_aug2025"
-          // - "template":{..."name":"view_cart_whatsapp_2_aug2025"
-          // - just the template name itself
-          if (!messageLower.includes(templateNameLower)) {
+          const keywordLower = filter.keyword.toLowerCase();
+          if (!messageLower.includes(keywordLower)) {
             continue;
           }
         }
@@ -413,19 +427,19 @@ export class LogSearchService {
       service,
     );
 
-    // Extract phone number from query if not provided
-    const phoneNumber = params.phoneNumber || this.extractPhoneNumber(params.query);
+    // Extract identifier from query if not provided
+    const identifier = params.identifier || this.extractIdentifier(params.query);
 
-    // Extract template name from query
-    const templateName = this.extractTemplateName(params.query);
+    // Extract keyword from query
+    const keyword = this.extractKeyword(params.query);
 
     // Build filter from params
     const filter = {
       logLevel: params.logLevel || queryInfo.logLevel,
-      phoneNumber: phoneNumber,
-      connector: params.connector,
+      identifier: identifier,
+      source: params.source,
       messagePattern: this.extractSearchPattern(params.query),
-      templateName: templateName,
+      keyword: keyword,
     };
 
     console.error(`[DEBUG] Aggregation filter:`, JSON.stringify(filter));
@@ -463,32 +477,29 @@ export class LogSearchService {
           continue;
         }
 
-        if (filter.connector) {
-          const entryConnector = (entry.connector || '').toLowerCase();
-          const filterConnector = filter.connector.toLowerCase();
-          if (entryConnector !== filterConnector) {
+        if (filter.source) {
+          const entrySource = (entry.source || '').toLowerCase();
+          const filterSource = filter.source.toLowerCase();
+          if (entrySource !== filterSource) {
             continue;
           }
         }
 
-        // Phone number/WABA number filtering
-        if (filter.phoneNumber) {
+        // Identifier filtering
+        if (filter.identifier) {
           const messageLower = entry.message.toLowerCase();
-          const phoneNumberLower = filter.phoneNumber.toLowerCase();
+          const identifierLower = filter.identifier.toLowerCase();
 
-          // Also try to extract WABA number from message
-          const wabaNumber = this.logParserService.extractWabaNumber(entry.message);
-
-          if (!messageLower.includes(phoneNumberLower) && wabaNumber !== filter.phoneNumber) {
+          if (!messageLower.includes(identifierLower)) {
             continue;
           }
         }
 
-        // Template name filter
-        if (filter.templateName) {
+        // Keyword filter
+        if (filter.keyword) {
           const messageLower = entry.message.toLowerCase();
-          const templateNameLower = filter.templateName.toLowerCase();
-          if (!messageLower.includes(templateNameLower)) {
+          const keywordLower = filter.keyword.toLowerCase();
+          if (!messageLower.includes(keywordLower)) {
             continue;
           }
         }
@@ -555,7 +566,7 @@ export class LogSearchService {
     const hasCountKeyword = countKeywords.some(keyword => lowerQuery.includes(keyword));
 
     // Status-related keywords (specific values that suggest counting by status)
-    const statusValueKeywords = ['delivered', 'failed', 'sent', 'read', 'undelivered'];
+    const statusValueKeywords = ['success', 'failed', 'pending', 'completed', 'error'];
     const hasStatusValueKeyword = statusValueKeywords.some(keyword => lowerQuery.includes(keyword));
 
     // Aggregation keywords
@@ -564,97 +575,67 @@ export class LogSearchService {
 
     // Pattern matching for status-focused queries
     const hasStatusWord = lowerQuery.includes('status');
-    const hasWabaOrPhoneNumber = lowerQuery.includes('waba') || lowerQuery.includes('phone');
 
     // Use aggregation if:
-    // 1. Has count keyword + status-related keyword (e.g., "count delivered")
+    // 1. Has count keyword + status-related keyword (e.g., "count success")
     // 2. Has aggregation keyword (e.g., "breakdown by status")
-    // 3. Query pattern suggests counting (e.g., "delivered status", "status count")
-    // 4. Query is asking about statuses for a WABA/phone number (common pattern)
+    // 3. Query pattern suggests counting (e.g., "status count")
     return (hasCountKeyword && (hasStatusWord || hasStatusValueKeyword)) ||
            hasAggregationKeyword ||
-           (hasStatusWord && hasCountKeyword) ||
-           (hasStatusWord && hasStatusValueKeyword && hasWabaOrPhoneNumber);
+           (hasStatusWord && hasCountKeyword);
   }
 
   /**
-   * ARCHITECTURE-AWARE SERVICE INFERENCE
+   * SERVICE INFERENCE FROM QUERY
    *
-   * System Architecture (4 services in message flow):
-   *
-   * 1. INBOUND-SERVICE: Receives incoming messages from CRMs (CleverTap, Moengage, Leadsquared, Webengage)
-   *    - CRMs send WhatsApp messages they want to deliver to customers
-   *    - Receives payload, validates, produces to Kafka
-   *    - Keywords: "incoming", "received from CRM", "template request", "CRM sent", "received request"
-   *
-   * 2. PROCESSOR-SERVICE: Transforms CRM payload to Meta WhatsApp API format
-   *    - Consumes from Kafka
-   *    - Transforms payload to Meta format
-   *    - Sends to Meta's WhatsApp API
-   *    - Keywords: "processing", "transform", "kafka consume", "sending to meta", "meta api"
-   *
-   * 3. CALLBACK-SERVICE: Receives webhook callbacks from Meta
-   *    - Meta sends status updates: sent, delivered, read, failed
-   *    - Meta sends user interactions: text replies, images, videos, etc.
-   *    - Receives callback, produces to Kafka
-   *    - Keywords: "delivered", "failed", "sent", "read", "status", "callback", "waba", "user reply"
-   *
-   * 4. OUTBOUND-SERVICE: Sends callbacks back to CRMs
-   *    - Consumes callbacks from Kafka
-   *    - Transforms to CRM-specific format
-   *    - Sends to CRM endpoints
-   *    - Keywords: "outbound", "sending to CRM", "CRM callback", "notifying CRM"
+   * This method extracts service names and log levels from natural language queries.
+   * Users can customize the service list via the SERVICES environment variable.
    */
   private extractQueryInfo(query: string): { service?: string; logLevel?: string } {
     const lowerQuery = query.toLowerCase();
 
-    // Check for both old and new service names for backward compatibility
-    const serviceMap = {
-      'inbound': 'inbound-service',
-      'incoming': 'inbound-service',
-      'processor': 'processor-service',
-      'callback': 'callback-service',
-      'outbound': 'outbound-service'
-    };
+    // Get configured services
+    const services = this.getServices();
 
     let service: string | undefined;
 
-    // First check explicit service names
-    for (const [key, value] of Object.entries(serviceMap)) {
-      if (lowerQuery.includes(key)) {
-        service = value;
+    // Check for explicit service names in the query
+    for (const svc of services) {
+      // Check for exact match or partial match (e.g., "api-gateway" or just "gateway")
+      const serviceParts = svc.toLowerCase().split('-');
+      if (lowerQuery.includes(svc.toLowerCase())) {
+        service = svc;
         break;
       }
+      // Also check for partial matches (e.g., "gateway" matches "api-gateway")
+      for (const part of serviceParts) {
+        if (part.length > 3 && lowerQuery.includes(part)) {
+          service = svc;
+          break;
+        }
+      }
+      if (service) break;
     }
 
-    // If no service found, infer from workflow context
+    // Common service keyword patterns
     if (!service) {
-      // CALLBACK-SERVICE: Status updates and user interactions from Meta
-      // Most common queries: status counts, delivery reports, user replies
-      if (lowerQuery.includes('delivered') || lowerQuery.includes('failed') ||
-          lowerQuery.includes('status') || lowerQuery.includes('waba') ||
-          lowerQuery.includes('callback') || lowerQuery.includes('sent') ||
-          lowerQuery.includes('read') || lowerQuery.includes('user reply') ||
-          lowerQuery.includes('user sent') || lowerQuery.includes('received from meta')) {
-        service = 'callback-service';
-      }
-      // PROCESSOR-SERVICE: Message transformation and Meta API interaction
-      else if (lowerQuery.includes('processing') || lowerQuery.includes('transform') ||
-               lowerQuery.includes('kafka consume') || lowerQuery.includes('sending to meta') ||
-               lowerQuery.includes('meta api')) {
-        service = 'processor-service';
-      }
-      // OUTBOUND-SERVICE: Sending callbacks to CRMs
-      else if (lowerQuery.includes('outbound') || lowerQuery.includes('sending to crm') ||
-               lowerQuery.includes('crm callback') || lowerQuery.includes('notifying crm')) {
-        service = 'outbound-service';
-      }
-      // INBOUND-SERVICE: Receiving requests from CRMs
-      // Template-related queries typically start here
-      else if (lowerQuery.includes('received') || lowerQuery.includes('request') ||
-               lowerQuery.includes('incoming') || lowerQuery.includes('template') ||
-               lowerQuery.includes('from crm') || lowerQuery.includes('crm sent')) {
-        service = 'inbound-service';
+      const serviceKeywords: Record<string, string[]> = {
+        'api-gateway': ['gateway', 'api', 'incoming', 'request'],
+        'auth-service': ['auth', 'login', 'authentication', 'token', 'session'],
+        'user-service': ['user', 'profile', 'account'],
+        'notification-service': ['notification', 'notify', 'alert', 'email', 'sms'],
+      };
+
+      for (const [svc, keywords] of Object.entries(serviceKeywords)) {
+        if (services.includes(svc)) {
+          for (const keyword of keywords) {
+            if (lowerQuery.includes(keyword)) {
+              service = svc;
+              break;
+            }
+          }
+        }
+        if (service) break;
       }
     }
 
@@ -665,50 +646,64 @@ export class LogSearchService {
   }
 
   /**
-   * Extract phone/WABA number from query
-   * Looks for patterns like: 919116006453, 91-9116006453, +919116006453
+   * Extract identifier from query (e.g., user ID, transaction ID, phone number)
+   * Looks for patterns like: 123456789, user-123, txn-abc-123
    */
-  private extractPhoneNumber(query: string): string | undefined {
-    // Remove common separators and extract digits
-    const cleaned = query.replace(/[\s\-+]/g, '');
+  private extractIdentifier(query: string): string | undefined {
+    // Remove common separators and look for identifiers
+    const cleaned = query.replace(/[\s\-+]/g, ' ');
 
-    // Look for 10-15 digit phone numbers
-    const phoneMatch = cleaned.match(/(\d{10,15})/);
-    if (phoneMatch) {
-      return phoneMatch[1];
+    // Look for numeric identifiers (10+ digits - could be phone, ID, etc.)
+    const numericMatch = cleaned.match(/\b(\d{10,15})\b/);
+    if (numericMatch) {
+      return numericMatch[1];
+    }
+
+    // Look for UUID-like patterns
+    const uuidMatch = query.match(/\b([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\b/i);
+    if (uuidMatch) {
+      return uuidMatch[1];
+    }
+
+    // Look for ID patterns like "user-123" or "txn-abc123"
+    const idMatch = query.match(/\b([a-z]+[-_][a-z0-9]+)\b/i);
+    if (idMatch) {
+      return idMatch[1];
     }
 
     return undefined;
   }
 
   /**
-   * Extract template name from query
-   * Template names follow patterns like: view_cart_whatsapp_2_aug2025
+   * Extract keyword from query for filtering
    */
-  private extractTemplateName(query: string): string | undefined {
-    // Look for template name patterns (usually snake_case with alphanumeric and underscores)
-    const templateMatch = query.match(/template[:\s]+([a-z0-9_]+)/i);
-    if (templateMatch) {
-      return templateMatch[1];
+  private extractKeyword(query: string): string | undefined {
+    // Look for keyword patterns like: keyword:value or "quoted phrase"
+    const keywordMatch = query.match(/keyword[:\s]+([^\s,]+)/i);
+    if (keywordMatch) {
+      return keywordMatch[1];
     }
 
-    // Look for standalone template-like patterns (e.g., view_cart_whatsapp_2_aug2025)
-    const standaloneMatch = query.match(/\b([a-z]+_[a-z0-9_]{5,})\b/i);
-    if (standaloneMatch) {
-      return standaloneMatch[1];
+    // Look for quoted phrases
+    const quotedMatch = query.match(/"([^"]+)"/);
+    if (quotedMatch) {
+      return quotedMatch[1];
     }
 
     return undefined;
   }
 
   private extractSearchPattern(query: string): string {
+    // Get configured services for exclusion
+    const services = this.getServices();
+    const serviceWords = services.flatMap(s => s.toLowerCase().split('-'));
+
     // Remove common words, service/level keywords, dates, and prepositions
     const stopWords = ['show', 'get', 'find', 'search', 'logs', 'log', 'for', 'in', 'with', 'the',
-                       'incoming', 'inbound', 'processor', 'callback', 'outbound', 'service',
                        'error', 'errors', 'warn', 'warning', 'info', 'debug',
                        'on', 'at', 'from', 'to', 'of', 'a', 'an', 'and', 'or',
-                       'status', 'count', 'number', 'tell', 'me', 'this', 'that', 'waba',
-                       'template', 'name', 'by'];
+                       'status', 'count', 'number', 'tell', 'me', 'this', 'that',
+                       'service', 'name', 'by', ...serviceWords];
 
     const words = query.toLowerCase().split(/\s+/);
     const pattern = words
@@ -719,7 +714,7 @@ export class LogSearchService {
         if (/^\d{4}-\d{2}-\d{2}$/.test(w)) return false;
         // Remove service names with hyphens
         if (w.includes('-service')) return false;
-        // Remove phone numbers
+        // Remove numeric identifiers
         if (/^\d{10,15}$/.test(w)) return false;
         return true;
       })

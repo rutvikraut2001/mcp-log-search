@@ -33,7 +33,7 @@ async function bootstrap() {
           {
             name: "search_logs",
             description:
-              "Search and analyze service logs using natural language. Use this when the user wants to: find errors/warnings/logs, count occurrences, see specific log entries, filter by date/service/phone number. Examples: 'show errors in processor on 2025-10-30', 'find logs with phone 919876543210', 'count warnings yesterday'",
+              "Search and analyze service logs using natural language. Use this when the user wants to: find errors/warnings/logs, count occurrences, see specific log entries, filter by date/service/identifier. Examples: 'show errors in api-gateway on 2025-10-30', 'find logs with identifier ABC123', 'count warnings yesterday'",
             inputSchema: {
               type: "object",
               properties: {
@@ -52,22 +52,20 @@ async function bootstrap() {
                 },
                 service: {
                   type: "string",
-                  enum: ["inbound-service", "processor-service", "callback-service", "outbound-service"],
-                  description: "Service type to filter (optional)",
+                  description: "Service name to filter (optional). Common examples: api-gateway, auth-service, user-service, notification-service",
                 },
-                phoneNumber: {
+                identifier: {
                   type: "string",
-                  description: "Phone number to filter (optional)",
+                  description: "Identifier to filter (e.g., user ID, transaction ID, phone number) (optional)",
                 },
                 logLevel: {
                   type: "string",
                   enum: ["INFO", "ERROR", "WARN", "DEBUG"],
                   description: "Log level to filter (optional)",
                 },
-                connector: {
+                source: {
                   type: "string",
-                  enum: ["clevertap", "moengage", "leadsquared", "webengage"],
-                  description: "CRM/connector name to filter (optional)",
+                  description: "Source system name to filter (optional)",
                 },
                 limit: {
                   type: "number",
@@ -81,7 +79,7 @@ async function bootstrap() {
           {
             name: "get_log_summary",
             description:
-              "Get statistical summary of logs (total count, breakdown by log level). Use when user wants overall statistics or distribution. Examples: 'summarize processor logs for October', 'show log breakdown for 2025-10-30'",
+              "Get statistical summary of logs (total count, breakdown by log level). Use when user wants overall statistics or distribution. Examples: 'summarize api-gateway logs for October', 'show log breakdown for 2025-10-30'",
             inputSchema: {
               type: "object",
               properties: {
@@ -95,8 +93,7 @@ async function bootstrap() {
                 },
                 service: {
                   type: "string",
-                  enum: ["inbound-service", "processor-service", "callback-service", "outbound-service"],
-                  description: "Service type",
+                  description: "Service name (e.g., api-gateway, auth-service)",
                 },
               },
               required: ["startDate", "endDate", "service"],
@@ -105,7 +102,7 @@ async function bootstrap() {
           {
             name: "track_request_journey",
             description:
-              "Trace a specific request across all services (inbound→processor→callback→outbound) using its request ID. Use when debugging a specific request flow or investigating failures. Examples: 'track request abc-123', 'show journey for request xyz'",
+              "Trace a specific request across all services using its request ID. Use when debugging a specific request flow or investigating failures. Examples: 'track request abc-123', 'show journey for request xyz'",
             inputSchema: {
               type: "object",
               properties: {
@@ -123,7 +120,7 @@ async function bootstrap() {
           },
           {
             name: "get_hourly_stats",
-            description: "Get hourly breakdown of log statistics (counts, errors, requests per hour). Use for performance analysis, identifying peak times, or hourly trends. Examples: 'show hourly stats for 2025-10-30', 'hourly breakdown processor'",
+            description: "Get hourly breakdown of log statistics (counts, errors, requests per hour). Use for performance analysis, identifying peak times, or hourly trends. Examples: 'show hourly stats for 2025-10-30', 'hourly breakdown api-gateway'",
             inputSchema: {
               type: "object",
               properties: {
@@ -133,7 +130,7 @@ async function bootstrap() {
                 },
                 service: {
                   type: "string",
-                  enum: ["inbound-service", "processor-service", "callback-service", "outbound-service"],
+                  description: "Service name (e.g., api-gateway, auth-service)",
                 },
               },
               required: ["date", "service"],
@@ -168,7 +165,7 @@ async function bootstrap() {
               content: [
                 {
                   type: "text",
-                  text: `No logs found matching your search criteria.\n\nSearch Details:\n- Query: ${results.query}\n- Filter: ${results.filter}\n- Files searched: ${results.filesSearched}\n- Execution time: ${results.executionTimeMs}ms\n\nSuggestions:\n- Try adjusting the date range\n- Check if the service name is correct\n- Remove or adjust filters (log level, phone number, etc.)\n- Try a broader search query`,
+                  text: `No logs found matching your search criteria.\n\nSearch Details:\n- Query: ${results.query}\n- Filter: ${results.filter}\n- Files searched: ${results.filesSearched}\n- Execution time: ${results.executionTimeMs}ms\n\nSuggestions:\n- Try adjusting the date range\n- Check if the service name is correct\n- Remove or adjust filters (log level, identifier, etc.)\n- Try a broader search query`,
                 },
               ],
             };
@@ -200,7 +197,7 @@ async function bootstrap() {
               aggText += `\n\n--- Sample Log Entries ---\n`;
               results.results.forEach((log, index) => {
                 aggText += `\n${index + 1}. [${log.timestamp}] ${log.level}\n`;
-                if (log.connector) aggText += `   Connector: ${log.connector}\n`;
+                if (log.source) aggText += `   Source: ${log.source}\n`;
                 aggText += `   Message: ${log.message.substring(0, 200)}${log.message.length > 200 ? '...' : ''}\n`;
               });
             }
@@ -250,7 +247,7 @@ async function bootstrap() {
             formattedOutput += `Timestamp: ${log.timestamp}\n`;
             formattedOutput += `Level: ${log.level}\n`;
             if (log.service) formattedOutput += `Service: ${log.service}\n`;
-            if (log.connector) formattedOutput += `Connector: ${log.connector}\n`;
+            if (log.source) formattedOutput += `Source: ${log.source}\n`;
             if (log.requestId) formattedOutput += `Request ID: ${log.requestId}\n`;
             formattedOutput += `Message: ${log.message.substring(0, 300)}${log.message.length > 300 ? '...' : ''}\n\n`;
           });
@@ -314,7 +311,7 @@ async function bootstrap() {
             journeyOutput += `${index + 1}. [${event.service}] ${event.event}\n`;
             journeyOutput += `   Time: ${event.timestamp}\n`;
             journeyOutput += `   Level: ${event.details.level}\n`;
-            if (event.details.connector) journeyOutput += `   Connector: ${event.details.connector}\n`;
+            if (event.details.source) journeyOutput += `   Source: ${event.details.source}\n`;
             journeyOutput += `   Message: ${event.details.message}\n\n`;
           });
 

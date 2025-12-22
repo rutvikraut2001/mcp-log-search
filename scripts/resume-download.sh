@@ -5,11 +5,17 @@
 
 set -e
 
-# Configuration
-JUMP_SERVER="root@13.200.223.83"
-LOG_SERVER="root@10.0.3.165"
-LOG_SERVER_PATH="/root/connectors"
+# ============================================================================
+# CONFIGURATION - UPDATE THESE VALUES FOR YOUR ENVIRONMENT
+# ============================================================================
+JUMP_SERVER="user@jump-server-ip"              # e.g., "admin@10.0.0.1"
+LOG_SERVER="user@log-server-ip"                # e.g., "root@10.0.0.2"
+LOG_SERVER_PATH="/var/log/services"            # Path to logs on server
 LOCAL_LOG_DIR="./production-logs"
+
+# Services - customize based on your microservices
+SERVICES=("api-gateway" "auth-service" "user-service" "notification-service")
+# ============================================================================
 
 # Color codes
 GREEN='\033[0;32m'
@@ -25,7 +31,7 @@ if [[ -z "$1" ]]; then
     echo ""
     echo "Examples:"
     echo "  $0 2025-10-30                    # Download all services for this date"
-    echo "  $0 2025-10-30 inbound-service    # Download only inbound-service"
+    echo "  $0 2025-10-30 api-gateway        # Download only api-gateway"
     echo ""
     exit 1
 fi
@@ -35,8 +41,6 @@ SPECIFIC_SERVICE="${2:-}"
 
 if [[ -n "$SPECIFIC_SERVICE" ]]; then
     SERVICES=("$SPECIFIC_SERVICE")
-else
-    SERVICES=("callback-service" "inbound-service" "outbound-service" "processor-service")
 fi
 
 echo -e "Date: ${YELLOW}$DATE${NC}"

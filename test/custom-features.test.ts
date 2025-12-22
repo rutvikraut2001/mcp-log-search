@@ -48,10 +48,10 @@ describe('Custom Features', () => {
   it('should get hourly stats', async () => {
     const stats = await logSearchService.getHourlyStats(
       '2025-10-30',
-      'incoming',
+      'api-gateway',
     );
 
     expect(stats.hourlyBreakdown).toHaveLength(24);
-    expect(stats.service).toBe('incoming');
+    expect(stats.service).toBe('api-gateway');
   });
 });

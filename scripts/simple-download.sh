@@ -1,12 +1,18 @@
 #!/bin/bash
 
-# Simple manual download - use this if the main script keeps hanging
-# This downloads ONE file at a time with full visibility
+# Simple Manual Download Script
+# Use this if the main script keeps hanging - downloads ONE file at a time with full visibility
+#
+# SETUP: Update the configuration variables below before running
 
-JUMP_SERVER="root@13.200.223.83"
-LOG_SERVER="root@10.0.3.165"
-LOG_SERVER_PATH="/root/connectors"
+# ============================================================================
+# CONFIGURATION - UPDATE THESE VALUES FOR YOUR ENVIRONMENT
+# ============================================================================
+JUMP_SERVER="user@jump-server-ip"              # e.g., "admin@10.0.0.1"
+LOG_SERVER="user@log-server-ip"                # e.g., "root@10.0.0.2"
+LOG_SERVER_PATH="/var/log/services"            # Path to logs on server
 LOCAL_LOG_DIR="./production-logs"
+# ============================================================================
 
 # Colors
 GREEN='\033[0;32m'
@@ -17,10 +23,10 @@ NC='\033[0m'
 if [[ $# -lt 3 ]]; then
     echo "Usage: $0 <service> <date> <filename>"
     echo ""
-    echo "Example: $0 inbound-service 2025-10-31 2025-10-31-inbound.log.gz"
+    echo "Example: $0 api-gateway 2025-10-31 2025-10-31.gz"
     echo ""
     echo "To find files on server:"
-    echo "  ssh -J $JUMP_SERVER $LOG_SERVER 'ls /root/connectors/inbound-service/'"
+    echo "  ssh -J \$JUMP_SERVER \$LOG_SERVER 'ls $LOG_SERVER_PATH/<service>/'"
     exit 1
 fi
 

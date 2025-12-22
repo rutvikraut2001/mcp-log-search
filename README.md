@@ -1,25 +1,27 @@
 # Log Search MCP Server
 
-A Model Context Protocol (MCP) server for searching and analyzing WhatsApp connector platform logs using natural language queries. Built with NestJS and designed to work with Claude Code.
+A Model Context Protocol (MCP) server for searching and analyzing microservice logs using natural language queries. Built with NestJS and designed to work with Claude Code and other MCP clients.
 
 ## Features
 
-- 🔍 **Natural Language Search**: Query logs using plain English
-- 🏗️ **Architecture-Aware**: Understands your 4-service WhatsApp connector platform
-- 📊 **Status Analytics**: Track delivered, failed, and sent message counts
-- 🔄 **Request Journey Tracking**: Trace messages across all services
-- 📈 **Hourly Statistics**: Performance analysis and peak time identification
-- 🎯 **Template Filtering**: Search by WhatsApp template names
-- ⚡ **Fast**: Streaming log processing with caching
+- **Natural Language Search**: Query logs using plain English
+- **Multi-Service Support**: Search across multiple microservices
+- **Request Journey Tracking**: Trace requests across all services using request IDs
+- **Hourly Statistics**: Performance analysis and peak time identification
+- **Status Aggregation**: Count and analyze log entries by status
+- **Streaming Processing**: Efficient handling of large gzipped log files
+- **Caching**: 5-minute TTL caching for improved performance
 
 ## System Architecture
 
-This server is designed for a WhatsApp messaging platform with 4 microservices:
+This server is designed for microservices architectures. Default services include:
 
-1. **INBOUND-SERVICE**: Receives messages from CRMs (CleverTap, Moengage, Leadsquared, Webengage)
-2. **PROCESSOR-SERVICE**: Transforms CRM payloads to Meta WhatsApp API format
-3. **CALLBACK-SERVICE**: Receives webhook callbacks from Meta (status updates, user replies)
-4. **OUTBOUND-SERVICE**: Sends callbacks back to CRMs
+1. **api-gateway**: Entry point for all API requests
+2. **auth-service**: Authentication and authorization
+3. **user-service**: User management and profiles
+4. **notification-service**: Email, SMS, and push notifications
+
+You can customize the service list via the `SERVICES` environment variable.
 
 ## Prerequisites
 
@@ -53,6 +55,7 @@ Create a `.env` file:
 
 ```env
 LOG_DIRECTORY=/path/to/your/logs
+SERVICES=api-gateway,auth-service,user-service,notification-service
 CACHE_TTL=300
 DEFAULT_SEARCH_LIMIT=100
 ```
@@ -62,19 +65,19 @@ DEFAULT_SEARCH_LIMIT=100
 Logs should be organized as:
 ```
 {LOG_DIRECTORY}/
-  ├── inbound-service/
+  ├── api-gateway/
   │   └── 2025-10-30.gz
-  ├── processor-service/
+  ├── auth-service/
   │   └── 2025-10-30.gz
-  ├── callback-service/
+  ├── user-service/
   │   └── 2025-10-30.gz
-  └── outbound-service/
+  └── notification-service/
       └── 2025-10-30.gz
 ```
 
 Each log file should contain newline-delimited JSON (NDJSON):
 ```json
-{"level":"INFO","message":"...","timestamp":"2025-10-30T10:30:00Z","requestId":"req-123"}
+{"level":"INFO","message":"Request processed","timestamp":"2025-10-30T10:30:00Z","requestId":"req-123","service":"api-gateway"}
 ```
 
 ## Usage with Claude Code CLI
@@ -94,11 +97,12 @@ claude mcp list
 ### Example Queries
 
 ```
-✅ "delivered status count for WABA 919116006453 on 2025-10-30"
-✅ "show errors for template view_cart_whatsapp_2"
-✅ "how many messages failed today"
-✅ "user replies received on 2025-10-30"
-✅ "processing errors in processor service"
+✅ "show errors in api-gateway on 2025-10-30"
+✅ "find logs with user-12345"
+✅ "how many requests failed today"
+✅ "track request req-abc-123"
+✅ "authentication errors in auth-service"
+✅ "hourly stats for api-gateway"
 ```
 
 ## MCP Tools
@@ -112,10 +116,10 @@ Search logs with natural language queries.
 - `query` (required): Natural language search query
 - `startDate` (optional): Start date (YYYY-MM-DD)
 - `endDate` (optional): End date (YYYY-MM-DD)
-- `service` (optional): Service type
-- `phoneNumber` (optional): Filter by phone number
+- `service` (optional): Service name
+- `identifier` (optional): Filter by identifier (user ID, transaction ID, etc.)
 - `logLevel` (optional): INFO, ERROR, WARN, DEBUG
-- `connector` (optional): clevertap, moengage, leadsquared, webengage
+- `source` (optional): Source system name
 - `limit` (optional): Max results (default: 10, max: 100)
 
 ### 2. get_log_summary
@@ -124,7 +128,7 @@ Get statistical summary of logs.
 **Parameters:**
 - `startDate` (required): Start date
 - `endDate` (required): End date
-- `service` (required): Service type
+- `service` (required): Service name
 
 ### 3. track_request_journey
 Track a request across all services.
@@ -138,7 +142,7 @@ Get hourly breakdown of log statistics.
 
 **Parameters:**
 - `date` (required): Date (YYYY-MM-DD)
-- `service` (required): Service type
+- `service` (required): Service name
 
 ## Development
 
@@ -166,14 +170,24 @@ npm run build -- --watch
 
 This creates a `test-logs/` directory with sample gzipped JSON logs for testing.
 
-## Architecture Details
+## Customization
 
-See [CLAUDE.md](./CLAUDE.md) for detailed architecture documentation, service inference logic, and development guidelines.
+### Adding Custom Services
 
-For additional documentation, check the `MD/` directory:
-- [ARCHITECTURE.md](./MD/ARCHITECTURE.md) - Detailed architecture
-- [QUICK_START.md](./MD/QUICK_START.md) - Quick start guide
-- [CLAUDE_DESKTOP_SETUP.md](./MD/CLAUDE_DESKTOP_SETUP.md) - Claude Desktop setup
+1. Set the `SERVICES` environment variable:
+   ```env
+   SERVICES=order-service,payment-service,inventory-service
+   ```
+
+2. Create corresponding directories in your LOG_DIRECTORY
+
+3. The server will automatically detect and search these services
+
+### Log Format Requirements
+
+- **Required fields**: `level`, `message`
+- **Optional but recommended**: `timestamp` (or `@timestamp`), `requestId`, `service`
+- **Format**: Newline-delimited JSON (NDJSON), gzipped
 
 ## Performance
 
@@ -191,7 +205,7 @@ Run from within the project directory or add with `--scope user` flag.
 Ensure the path in `.env` is absolute and readable.
 
 ### "Service type is required"
-Either specify service in dropdown or use keywords like "callback", "inbound", etc. in your query.
+Either specify service in the query or use keywords like "gateway", "auth", etc.
 
 ## Contributing
 

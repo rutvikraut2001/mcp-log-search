@@ -1,16 +1,28 @@
 #!/bin/bash
 
 # Download Logs via Jump Server Script
-# This script connects through a jump server to download logs from the log server
+# This script connects through a jump server to download logs from a remote log server
+#
+# SETUP INSTRUCTIONS:
+# 1. Update the configuration variables below with your server details
+# 2. Ensure SSH key authentication is set up for both servers
+# 3. Run: ./download-logs-via-jump.sh
 
 # Don't exit on errors - we want to continue downloading even if some files fail
 set +e
 
-# Configuration - UPDATE THESE VALUES
-JUMP_SERVER="root@13.200.223.83"           # e.g., "admin@jump.example.com"
-LOG_SERVER="root@10.0.3.165"                # Your log server
-LOG_SERVER_PATH="/root/connectors"          # Path to logs on server
-LOCAL_LOG_DIR="./production-logs"           # Local directory to store logs
+# ============================================================================
+# CONFIGURATION - UPDATE THESE VALUES FOR YOUR ENVIRONMENT
+# ============================================================================
+JUMP_SERVER="user@jump-server-ip"              # e.g., "admin@10.0.0.1" or "admin@jump.example.com"
+LOG_SERVER="user@log-server-ip"                # e.g., "root@10.0.0.2" or "root@logs.internal"
+LOG_SERVER_PATH="/var/log/services"            # Path to logs on server
+LOCAL_LOG_DIR="./production-logs"              # Local directory to store logs
+
+# Services to download - customize based on your microservices
+SERVICES=("api-gateway" "auth-service" "user-service" "notification-service")
+
+# ============================================================================
 
 # Color codes for output
 RED='\033[0;31m'
@@ -18,13 +30,11 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-# Services to download
-SERVICES=("callback-service" "inbound-service" "outbound-service" "processor-service")
-
-# Get last 3 days dates in YYYY-MM-DD format
-get_last_3_days() {
-    dates=()
-    for i in {0..2}; do
+# Get last N days dates in YYYY-MM-DD format
+get_last_n_days() {
+    local days=${1:-3}
+    local dates=()
+    for i in $(seq 0 $((days-1))); do
         if [[ "$OSTYPE" == "darwin"* ]]; then
             # macOS
             date=$(date -v-${i}d +%Y-%m-%d)
@@ -42,16 +52,18 @@ usage() {
     cat << EOF
 ${GREEN}Download Logs via Jump Server${NC}
 
-This script downloads the last 3 days of logs from all services through a jump server.
+This script downloads logs from a remote server through a jump/bastion server.
 
 ${YELLOW}Before running:${NC}
 1. Update the configuration variables at the top of this script:
-   - JUMP_SERVER: Your jump server address
+   - JUMP_SERVER: Your jump/bastion server address
    - LOG_SERVER: Your log server address
+   - LOG_SERVER_PATH: Path to logs on the server
+   - SERVICES: Array of service names matching your directory structure
 
 2. Ensure SSH key authentication is set up:
-   - For jump server: ssh-copy-id $JUMP_SERVER
-   - For log server (via jump): ssh -J $JUMP_SERVER $LOG_SERVER
+   - For jump server: ssh-copy-id \$JUMP_SERVER
+   - For log server (via jump): ssh -J \$JUMP_SERVER \$LOG_SERVER
 
 ${YELLOW}Usage:${NC}
     $0 [options]
@@ -70,8 +82,8 @@ ${YELLOW}Examples:${NC}
     # Download last 7 days
     $0 --days 7
 
-    # Download only inbound-service logs
-    $0 --service inbound-service
+    # Download only auth-service logs
+    $0 --service auth-service
 
     # Download specific date
     $0 --date 2025-10-31
@@ -121,6 +133,12 @@ done
 if [[ "$JUMP_SERVER" == "user@jump-server-ip" ]]; then
     echo -e "${RED}Error: Please update JUMP_SERVER in the script before running!${NC}"
     echo -e "${YELLOW}Edit this file and set JUMP_SERVER to your jump server address.${NC}"
+    exit 1
+fi
+
+if [[ "$LOG_SERVER" == "user@log-server-ip" ]]; then
+    echo -e "${RED}Error: Please update LOG_SERVER in the script before running!${NC}"
+    echo -e "${YELLOW}Edit this file and set LOG_SERVER to your log server address.${NC}"
     exit 1
 fi
 
@@ -179,7 +197,7 @@ if [[ -n "$SPECIFIC_DATE" ]]; then
     DATES=("$SPECIFIC_DATE")
     echo -e "${YELLOW}Downloading logs for specific date: $SPECIFIC_DATE${NC}\n"
 else
-    DATES=($(get_last_3_days))
+    DATES=($(get_last_n_days $DAYS))
     echo -e "${YELLOW}Downloading logs for last $DAYS days:${NC}"
     for date in "${DATES[@]}"; do
         echo "  - $date"
@@ -199,7 +217,6 @@ for service in "${SERVICES[@]}"; do
         echo -n "  $date: "
 
         # Build the file pattern (handles various naming conventions)
-        # Common patterns: 2025-10-31.gz, 2025-10-31-service.log.gz, 2025-10-31_service.gz
         PATTERN="${date}*.gz"
 
         # List files on remote server matching pattern
@@ -217,7 +234,6 @@ for service in "${SERVICES[@]}"; do
         ((TOTAL_FILES += FILE_COUNT))
 
         # Download files using SCP via jump server
-        # Use a loop to download files individually for better progress tracking
         SUCCESS=0
         FAIL=0
 
@@ -241,7 +257,6 @@ for service in "${SERVICES[@]}"; do
             echo -e "    Downloading $filename (${REMOTE_SIZE_MB}MB)..."
 
             # Use timeout to prevent hanging (10 minutes per file)
-            # Add -v for verbose to see if it's actually transferring
             timeout 600 scp -o ConnectTimeout=30 -o ServerAliveInterval=10 \
                 -o ServerAliveCountMax=3 \
                 -o ProxyJump="$JUMP_SERVER" \
@@ -282,9 +297,9 @@ done
 
 # Summary
 echo -e "${GREEN}=== Download Summary ===${NC}"
-echo -e "Total files found:    ${YELLOW}$TOTAL_FILES${NC}"
+echo -e "Total files found:       ${YELLOW}$TOTAL_FILES${NC}"
 echo -e "Successfully downloaded: ${GREEN}$DOWNLOADED_FILES${NC}"
-echo -e "Failed:              ${RED}$FAILED_FILES${NC}"
+echo -e "Failed:                  ${RED}$FAILED_FILES${NC}"
 echo ""
 
 # Verify downloaded files
@@ -345,12 +360,6 @@ echo ""
 echo -e "${YELLOW}To test the MCP server:${NC}"
 echo "  npm run build"
 echo "  node dist/src/main.js"
-echo ""
-echo -e "${YELLOW}To re-download logs:${NC}"
-echo "  $0"
-echo ""
-echo -e "${YELLOW}To download more days:${NC}"
-echo "  $0 --days 7"
 echo ""
 
 exit 0
